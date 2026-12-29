@@ -20,10 +20,10 @@ Run commands from the repository root on macOS with the Xcode command-line tools
 bash -n Scripts/build.sh
 bash -n Scripts/install.sh
 plutil -lint App/Info.plist Widget/Info.plist Widget/Widget.entitlements
-./Scripts/build.sh
-codesign --verify --deep --strict dist/Wellflow.app
+./Scripts/install.sh
+codesign --verify --deep --strict ~/Applications/Wellflow.app
 ```
 
-Use `./Scripts/build.sh --universal` for a release build and check both executables with `lipo -archs`. Use `./Scripts/install.sh` to build and launch the app from `~/Applications`. Give the script an explicit directory to test installation separately.
+Keep a single Wellflow.app in ~/Applications and run only one instance. Update it in place using Scripts/install.sh. For release builds, use Scripts/build.sh --universal with the same destination and check both executables with lipo -archs. Do not leave a second app in dist or elsewhere.
 
 For UI changes, launch the app and verify that the card opens, moves, hides, and reopens from the menu bar. For API changes, use synthetic responses to check pagination, fractional cents, timestamps at midnight, and invalid credentials. [Wellflow API documentation](https://wellflow.dev/docs/get-v1balance/)

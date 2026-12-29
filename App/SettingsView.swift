@@ -19,13 +19,20 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             SecureField(model.connected ? "Новый ключ wf_…" : "Ключ wf_…", text: $input)
-                .textFieldStyle(.roundedBorder).focused($inputFocused).disabled(connection != nil)
+                .textFieldStyle(.roundedBorder).focused($inputFocused).disabled(connection != nil || model.loadingKey)
                 .onSubmit(connect).accessibilityLabel("API-ключ Wellflow")
                 .onChange(of: input) { _, _ in error = nil }
 
             if let issue = error ?? model.issue {
                 Text(issue).font(Brand.font(11)).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if model.needsKeychainAccess {
+                Button("Восстановить доступ к ключу") {
+                    error = nil
+                    model.start(allowKeychainPrompt: true, onConnected: dismiss)
+                }
+                    .disabled(model.loadingKey || connection != nil)
             }
             HStack(spacing: 10) {
                 Link("Кабинет Wellflow ↗", destination: URL(string: "https://wellflow.dev/dashboard/")!)
@@ -34,7 +41,7 @@ struct SettingsView: View {
                 if connection != nil { ProgressView().controlSize(.small) }
                 Button(model.connected ? "Заменить ключ" : "Подключить", action: connect)
                     .buttonStyle(.borderedProminent)
-                    .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || connection != nil)
+                    .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || connection != nil || model.loadingKey)
             }
             if model.connected {
                 Button("Отключить аккаунт", role: .destructive) { confirmDisconnect = true }
@@ -58,7 +65,8 @@ struct SettingsView: View {
     }
 
     private func connect() {
-        guard connection == nil, !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard connection == nil, !model.loadingKey,
+              !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         error = nil
         connection = Task {
             defer { connection = nil }

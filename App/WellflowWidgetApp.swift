@@ -15,7 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         Brand.loadFonts()
         NSApp.setActivationPolicy(.accessory)
         makeMenu()
-        if preferences.object(forKey: "desktopCardVisible") as? Bool ?? true { showCard() }
+        showCard()
         model.start()
 
         let timer = Timer(timeInterval: 300, target: self, selector: #selector(refresh), userInfo: nil, repeats: true)
@@ -75,18 +75,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenNone, .ignoresCycle]
             window.isOpaque = false
             window.backgroundColor = .clear
+            window.acceptsMouseMovedEvents = true
             window.hasShadow = true
             window.hidesOnDeactivate = false
             window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: DesktopCard(model: model,
+            let hostingView = DesktopCardHostingView(rootView: DesktopCard(model: model,
                 openSettings: { [weak self] in self?.openSettings() },
                 hide: { [weak self] in self?.hideCard() }))
+            window.contentView = hostingView
+            window.contentMinSize = DesktopCard.minimumSize
+            window.minSize = DesktopCard.minimumSize
+            window.maxSize = DesktopCard.maximumSize
             card = window
-            if let saved = preferences.string(forKey: "desktopCardFrame").map(NSRectFromString),
-               NSScreen.screens.contains(where: { $0.visibleFrame.contains(saved) }) {
-                window.setFrameOrigin(saved.origin)
-            } else {
-                positionCard(on: requestedScreen ?? NSScreen.screens.first)
+            let saved = preferences.string(forKey: "desktopCardFrame").map(NSRectFromString)
+            if let saved, let screen = NSScreen.screens.first(where: { $0.visibleFrame.intersects(saved) }) {
+                window.setFrame(fitCard(saved, in: screen.visibleFrame), display: false)
+            } else if let screen = requestedScreen ?? NSScreen.screens.first {
+                positionCard(on: screen, size: saved?.size ?? DesktopCard.size)
             }
             window.delegate = self
         }
@@ -95,13 +100,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         card?.orderFrontRegardless()
         cardMenuItem?.title = "Скрыть карточку"
-        preferences.set(true, forKey: "desktopCardVisible")
     }
 
     private func hideCard() {
         card?.orderOut(nil)
         cardMenuItem?.title = "Показать карточку"
-        preferences.set(false, forKey: "desktopCardVisible")
     }
 
     @objc private func toggleCard() {
@@ -109,10 +112,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         else { showCard(on: NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }) }
     }
 
-    private func positionCard(on screen: NSScreen?) {
+    private func positionCard(on screen: NSScreen?, size: NSSize? = nil) {
         guard let area = screen?.visibleFrame, let card else { return }
-        card.setFrameOrigin(NSPoint(x: max(area.minX, area.maxX - card.frame.width - 24),
-                                    y: max(area.minY, area.maxY - card.frame.height - 24)))
+        let size = DesktopCard.clampedSize(size ?? card.frame.size)
+        let frame = NSRect(x: area.maxX - size.width - 24, y: area.maxY - size.height - 24,
+                           width: size.width, height: size.height)
+        card.setFrame(fitCard(frame, in: area), display: true)
+    }
+
+    private func fitCard(_ frame: NSRect, in area: NSRect) -> NSRect {
+        let size = DesktopCard.clampedSize(frame.size)
+        let width = min(area.width, size.width)
+        let height = min(area.height, size.height)
+        return NSRect(x: min(area.maxX - width, max(area.minX, frame.minX)),
+                      y: min(area.maxY - height, max(area.minY, frame.minY)), width: width, height: height)
     }
 
     @objc private func keepCardOnScreen() {
@@ -120,18 +133,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         positionCard(on: NSScreen.screens.first)
     }
 
-    func windowDidMove(_ notification: Notification) {
+    func windowDidMove(_ notification: Notification) { saveCardFrame(notification) }
+
+    func windowDidResize(_ notification: Notification) { saveCardFrame(notification) }
+
+    private func saveCardFrame(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === card else { return }
         preferences.set(NSStringFromRect(window.frame), forKey: "desktopCardFrame")
     }
 
     @objc private func openSettings() {
         if settings == nil {
-            let controller = NSHostingController(rootView: SettingsView(model: model) { [weak self] in
-                self?.settings?.close()
+            let window = NSWindow()
+            let controller = NSHostingController(rootView: SettingsView(model: model) { [weak window] in
+                window?.close()
             })
             controller.sizingOptions = [.preferredContentSize]
-            let window = NSWindow(contentViewController: controller)
+            window.contentViewController = controller
             window.styleMask = [.titled, .closable]
             window.title = "Wellflow"
             window.isReleasedWhenClosed = false

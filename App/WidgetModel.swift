@@ -12,6 +12,7 @@ final class WidgetModel: ObservableObject {
     @Published private(set) var updating = false
     @Published private(set) var connected = false
     @Published private(set) var loadingKey = false
+    @Published private(set) var needsKeychainAccess = false
 
     private var key: String?
     private var spendingDay: Date?
@@ -19,16 +20,19 @@ final class WidgetModel: ObservableObject {
     private var updateID = UUID()
     private var publishedSnapshot: WidgetSnapshot?
 
-    func start() {
+    func start(allowKeychainPrompt: Bool = false, onConnected: (() -> Void)? = nil) {
+        guard !loadingKey, key == nil else { return }
         loadingKey = true
         let originalUpdateID = updateID
-        let readKey = Task.detached { try Keychain.read() }
+        let readKey = Task.detached { try Keychain.read(allowPrompt: allowKeychainPrompt) }
         Task {
             let result = await readKey.result
             loadingKey = false
             guard originalUpdateID == updateID else { return }
             switch result {
             case .success(let storedKey):
+                needsKeychainAccess = false
+                issue = nil
                 guard let storedKey else {
                     publishSnapshot()
                     return
@@ -42,7 +46,9 @@ final class WidgetModel: ObservableObject {
                     lastUpdated = cached.asOf
                 }
                 refresh()
+                onConnected?()
             case .failure(let error):
+                needsKeychainAccess = (error as? Keychain.Failure)?.requiresInteraction == true
                 issue = error.localizedDescription
             }
         }
@@ -75,12 +81,14 @@ final class WidgetModel: ObservableObject {
         lastUpdated = nil
         spendingDay = nil
         issue = nil
+        needsKeychainAccess = false
         updating = false
         publishSnapshot()
         refresh(verifiedBalance: verifiedBalance)
     }
 
     func refresh(verifiedBalance: Decimal? = nil) {
+        guard let key else { return }
         let now = Date()
         let start = Calendar.autoupdatingCurrent.startOfDay(for: now)
         if start != spendingDay {
@@ -88,7 +96,6 @@ final class WidgetModel: ObservableObject {
             spendingDay = nil
             publishSnapshot()
         }
-        guard let key else { return }
         if updating { return }
         updating = true
         let id = UUID()
