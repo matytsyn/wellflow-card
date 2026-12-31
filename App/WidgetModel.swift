@@ -13,6 +13,9 @@ final class WidgetModel: ObservableObject {
     @Published private(set) var connected = false
     @Published private(set) var loadingKey = false
     @Published private(set) var needsKeychainAccess = false
+    @Published private(set) var storage = KeyStorage.current
+    private var storageReadFailed = false
+    var hasStoredKey: Bool { connected || storageReadFailed }
 
     private var key: String?
     private var spendingDay: Date?
@@ -24,13 +27,15 @@ final class WidgetModel: ObservableObject {
         guard !loadingKey, key == nil else { return }
         loadingKey = true
         let originalUpdateID = updateID
-        let readKey = Task.detached { try Keychain.read(allowPrompt: allowKeychainPrompt) }
+        let storage = self.storage
+        let readKey = Task.detached { try storage.read(allowPrompt: allowKeychainPrompt) }
         Task {
             let result = await readKey.result
             loadingKey = false
             guard originalUpdateID == updateID else { return }
             switch result {
             case .success(let storedKey):
+                storageReadFailed = false
                 needsKeychainAccess = false
                 issue = nil
                 guard let storedKey else {
@@ -48,13 +53,14 @@ final class WidgetModel: ObservableObject {
                 refresh()
                 onConnected?()
             case .failure(let error):
+                storageReadFailed = true
                 needsKeychainAccess = (error as? Keychain.Failure)?.requiresInteraction == true
                 issue = error.localizedDescription
             }
         }
     }
 
-    func connect(_ input: String) async throws {
+    func connect(_ input: String, storage destination: KeyStorage) async throws {
         let candidate = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard candidate.hasPrefix("wf_"), candidate.count > 3,
               candidate.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil else {
@@ -62,12 +68,26 @@ final class WidgetModel: ObservableObject {
         }
         let verifiedBalance = try await WellflowAPI(apiKey: candidate).balance()
         try Task.checkCancellation()
-        try Keychain.save(candidate)
+        try destination.store(candidate, replacing: hasStoredKey ? storage : nil)
+        storage = destination
         setKey(candidate, verifiedBalance: verifiedBalance)
     }
 
+    func moveKey(to destination: KeyStorage) async throws {
+        guard !loadingKey, destination != storage else { return }
+        loadingKey = true
+        defer { loadingKey = false }
+        let source = storage
+        let stored = try await Task.detached { try source.read(allowPrompt: true) }.value
+        try Task.checkCancellation()
+        guard let stored else { throw StorageError.missing }
+        try destination.store(stored, replacing: source)
+        storage = destination
+        if !connected { setKey(stored) }
+    }
+
     func disconnect() throws {
-        try Keychain.remove()
+        try storage.remove()
         setKey(nil)
     }
 
@@ -75,6 +95,7 @@ final class WidgetModel: ObservableObject {
         task?.cancel()
         updateID = UUID()
         self.key = key
+        storageReadFailed = false
         connected = key != nil
         balance = verifiedBalance
         spending = nil

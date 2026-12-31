@@ -1,10 +1,28 @@
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 
 @MainActor
 final class DesktopCardPanel: NSPanel {
+    var openSettings: (() -> Void)?
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown && !isKeyWindow { makeKey() }
+        super.sendEvent(event)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        guard modifiers == .command, let openSettings,
+              event.charactersIgnoringModifiers == "," || event.keyCode == kVK_ANSI_Comma else {
+            return super.performKeyEquivalent(with: event)
+        }
+        openSettings()
+        return true
+    }
 }
 
 final class DesktopCardHostingView: NSView {

@@ -72,15 +72,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             window.title = "Карточка Wellflow"
             window.level = .floating
-            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenNone, .ignoresCycle]
+            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications, .ignoresCycle]
             window.isOpaque = false
             window.backgroundColor = .clear
             window.acceptsMouseMovedEvents = true
             window.hasShadow = true
             window.hidesOnDeactivate = false
             window.isReleasedWhenClosed = false
+            let openSettings: () -> Void = { [weak self] in self?.openSettings() }
+            window.openSettings = openSettings
             let hostingView = DesktopCardHostingView(rootView: DesktopCard(model: model,
-                openSettings: { [weak self] in self?.openSettings() },
+                openSettings: openSettings,
                 hide: { [weak self] in self?.hideCard() }))
             window.contentView = hostingView
             window.contentMinSize = DesktopCard.minimumSize
